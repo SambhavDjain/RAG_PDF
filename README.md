@@ -1,74 +1,79 @@
-# PDF RAG Chatbot (LangChain + ChromaDB + Gemini / OpenAI)
+# RAG PDF Chatbot
 
-Ask questions about your PDFs and get grounded answers with page-level citations.
-Handles 500+ chunks easily (tested on a 90-page PDF -> 600+ chunks; Chroma scales far beyond that).
+Upload your PDFs and ask questions about them. It answers from your documents only and shows the page it got each answer from.
 
-## Quick start
+Built with LangChain, ChromaDB and Gemini (free). OpenAI also works if you prefer it.
+
+## Setup
 
 ```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+git clone https://github.com/SambhavDjain/RAG_PDF.git
+cd RAG_PDF
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env                                  # macOS/Linux: cp   -> then put your key in .env
 ```
 
-Free key (no card): https://aistudio.google.com/apikey -> paste into `GOOGLE_API_KEY` in `.env`.
-To use OpenAI instead, set `PROVIDER=openai` and `OPENAI_API_KEY` (needs paid credit).
+Get a free API key at https://aistudio.google.com/apikey, then:
 
 ```bash
-streamlit run app.py                                    # web UI: upload PDFs -> Process -> chat
-# or, terminal only:
+copy .env.example .env          # macOS/Linux: cp .env.example .env
+```
+
+Open `.env` and paste your key next to `GOOGLE_API_KEY=`.
+
+## Run
+
+```bash
+streamlit run app.py
+```
+
+Upload a PDF in the sidebar, click **Process uploaded PDFs**, and start asking questions.
+
+Prefer the terminal?
+
+```bash
 python cli.py ingest data/pdfs
 python cli.py chat
 ```
 
 ## How it works
 
-```
-PDF -> pypdf (per page) -> clean -> RecursiveCharacterTextSplitter (1000 / 150 overlap)
-    -> OpenAI embeddings (batches of 100) -> Chroma (persistent, cosine)
+1. The PDF is split into small overlapping chunks.
+2. Each chunk is turned into an embedding and stored in ChromaDB.
+3. When you ask a question, the most similar chunks are pulled out.
+4. The model answers using only those chunks and cites the pages.
 
-Question -> [condense follow-up w/ history] -> semantic search (top 20)
-         -> drop chunks below relevance threshold -> keep best 5
-         -> grounded prompt (+ numbered context) -> gpt-4o-mini @ temp 0 -> answer + [1][2] citations
-```
+If nothing relevant is found, it says so instead of guessing.
 
-## Why it hallucinates less
+## Settings
 
-| Technique | Where |
+Everything lives in `.env`. The ones you might change:
+
+| Setting | What it does |
 |---|---|
-| Relevance threshold: weak matches are discarded; nothing relevant => "I couldn't find that", **LLM is not called** | `rag.py: retrieve / ask` |
-| Strict prompt: use only the context, cite `[n]`, admit gaps | `rag.py: ANSWER_PROMPT` |
-| Temperature 0 | `rag.py: _default_llm` |
-| Follow-up rewriting so retrieval stays accurate in multi-turn chat | `rag.py: standalone_question` |
-| Sources (file, page, score, text) shown with every answer | `app.py`, `cli.py` |
+| `PROVIDER` | `gemini` (free) or `openai` |
+| `RELEVANCE_THRESHOLD` | Higher means stricter matching |
+| `CHUNK_SIZE` | Size of each text chunk |
+| `TOP_K` | How many chunks the model sees |
 
-## Project layout
+To tune the threshold, run `python cli.py search "your question"` and look at the scores.
+
+## Files
 
 ```
-app.py            Streamlit UI
-cli.py            ingest / ask / chat from the terminal
-ingest.py         load, clean, chunk, embed, store
-rag.py            retrieval + generation
-config.py         all settings (env-overridable)
-tests/            5 offline tests (fake embeddings + fake LLM, no API key needed)
+app.py        web app
+cli.py        terminal version
+ingest.py     reads PDFs, splits them, stores them
+rag.py        search and answering
+config.py     settings
+tests/        tests (run with: pytest)
 ```
 
-## Tuning
+## Notes
 
-- Run `python cli.py search "your question"` to see the raw relevance score of each chunk (KEEP/drop)
-  against your threshold. Set `RELEVANCE_THRESHOLD` just below the scores of chunks you consider relevant.
-- Run `python cli.py models` to list the model names your Gemini key can use, then set `CHAT_MODEL` / `EMBEDDING_MODEL`.
-- Switching provider uses a separate `chroma_db_<provider>` folder, so re-ingest your PDFs after switching.
-- Free tiers rate-limit; ingestion backs off and retries automatically on HTTP 429.
-
-- **Answers say "can't find" too often** -> lower `RELEVANCE_THRESHOLD` (try 0.15-0.2).
-- **Answers include off-topic material** -> raise it (0.3-0.4) or lower `TOP_K`.
-- **Long, dense documents** -> raise `CHUNK_SIZE` to 1500; for short FAQ-style text, use 500.
-- Re-uploading the same PDF is safe: chunk IDs are deterministic, so it overwrites instead of duplicating.
-- Scanned (image-only) PDFs have no text layer and are skipped; run OCR first.
-
-## Tests
-
+- Scanned PDFs with no selectable text need OCR first.
+- If you switch provider, upload your PDFs again.
 ```bash
 pytest -q
 ```
